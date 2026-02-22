@@ -1,0 +1,56 @@
+{
+  "name": "@shevky/plugin-open-graph",
+  "version": "0.0.2",
+  "description": "Shevky plugin for Open Graph, Twitter Card, and schema-aware JSON-LD generation.",
+  "type": "module",
+  "main": "main.js",
+  "types": "index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./main.js"
+    }
+  },
+  "keywords": [
+    "shevky",
+    "plugin",
+    "open-graph",
+    "twitter-card",
+    "json-ld",
+    "seo"
+  ],
+  "author": {
+    "email": "fatih@tatoglu.net",
+    "name": "Fatih Tatoğlu",
+    "url": "https://tatoglu.net"
+  },
+  "maintainers": [
+    {
+      "email": "fatih@tatoglu.net",
+      "name": "Fatih Tatoğlu",
+      "url": "https://tatoglu.net"
+    }
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/shevky/plugin-open-graph.git"
+  },
+  "bugs": {
+    "url": "https://github.com/shevky/plugin-open-graph/issues"
+  },
+  "homepage": "https://github.com/shevky/plugin-open-graph#readme",
+  "files": [
+    "LICENSE",
+    "README.md",
+    "main.js",
+    "src/**/*",
+    "index.d.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@shevky/base": "/home/fatihtatoglu/workspace/shevky/base/"
+  }
+}
