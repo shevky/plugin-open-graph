@@ -9,6 +9,7 @@ Open Graph, Twitter Card, and JSON-LD metadata generation for Shevky.
 - Runs in both hooks: `content:ready` and `page:meta`
 - Produces graph-based structured data for home/about/contact pages
 - Supports paginated home listing JSON-LD (`ItemList`)
+- Supports dedicated `schemaType: job-listing` pages (separate builder)
 
 ## Installation
 
@@ -29,6 +30,10 @@ Add the plugin in `site.json`:
       "defaultTwitterCard": "summary_large_image",
       "defaultImage": "/assets/images/default-cover.webp",
       "siteName": "Fatih Tatoğlu",
+      "publisherType": "person",
+      "faqItemsPath": "faq.accordion.items",
+      "newsItemsPath": "press.accordion.items",
+      "questionCount": 20,
       "force": false,
       "exposePageMeta": true,
       "enableSearchAction": null,
@@ -77,12 +82,16 @@ Add the plugin in `site.json`:
 Use explicit `schemaType` in front matter:
 
 - `post` -> graph: `WebSite` + `Person` + `WebPage` + `BlogPosting` (+ `ImageObject` when present)
-- `home` -> graph: `WebSite` + `Person` + `WebPage/CollectionPage/HomePage`
+- `job-post` -> graph: `WebSite` + publisher entity + `WebPage` + `JobPosting` (job detail)
+- `job-listing` -> graph: `WebSite` + publisher entity + `WebPage/CollectionPage` + `ItemList`
+- `home` -> graph: `WebSite` + (`Person` or `Organization`) + `WebPage/CollectionPage/HomePage`
 - `collection` + `collectionType: home` -> paginated home graph
-- `about` -> graph: `WebSite` + `Person` + `AboutPage`
-- `contact` -> graph: `WebSite` + `Person` + `ContactPage`
+- `about` -> graph: `WebSite` + (`Person` or `Organization`) + `AboutPage`
+- `contact` -> graph: `WebSite` + (`Person` or `Organization`) + `ContactPage`
+- `press` -> graph: `WebSite` + (`Person` or `Organization`) + `WebPage/CollectionPage` (+ `ItemList` when entries exist)
+- `help` -> graph: `WebSite` + (`Person` or `Organization`) + `WebPage` (or `FAQPage` when FAQ entries exist)
 - `collection` -> graph: `WebSite` + `Person` + `WebPage/CollectionPage` (+ `mainEntity: ItemList` when entries exist)
-- `page` -> `WebPage`
+- `page` -> graph: `WebSite` + publisher entity + `WebPage`
 - `policy` -> graph: `WebSite` + `Person` + `WebPage` (policy-aware genre)
 
 ### Post extras (for `schemaType: post`)
@@ -95,6 +104,80 @@ Use explicit `schemaType` in front matter:
   - `primaryImageWidth` / `primaryImageHeight`
   - `ogImageWidth` / `ogImageHeight`
   - `coverWidth` / `coverHeight`
+
+### Job extras (detail + listing)
+
+- Job detail pages emit `JobPosting` with:
+  - `title`, `description`, `datePosted`, `url`
+  - optional `validThrough` (or fallback from `jobValidThroughDays`)
+  - optional `employmentType`, `identifier`, `directApply`, `baseSalary`
+  - optional `hiringOrganization` and `jobLocation`
+- Listing pages (`home`, `collectionType: home`, `job-listing`) emit `ItemList` entries
+  - list item `@type` becomes `JobPosting` for detected job entries
+- Type switch is resolved from listed page data (front matter / derived front matter / header.raw)
+- `employmentType` is read directly from front matter:
+  - first: `schemaEmploymentType` / `employmentTypeSchema` / `employmentSchema` / `jobEmploymentType`
+  - then: `employmentType` / `employment` / `workType` / `jobType` / `contractType` / `positionType`
+  - numeric values are supported and can be resolved from i18n key: `seo.home.jobs.employmentTypes.<value>`
+  - if missing: `"-"`
+- `jobLocation.address.addressCountry` comes from i18n map
+  - if country is unknown/unmapped, `addressCountry` is omitted from JSON-LD
+- Country names are normalized to ISO alpha-2 when possible (e.g. `Türkiye` -> `TR`, `Dubai` -> `AE`, `England` -> `GB`)
+- Country code mapping comes from i18n key `seo.jobs.countryCodeMap`
+- Job detection tokens and locality country-strip tokens are configurable from plugin config:
+  - `jobCategoryTokens`
+  - `jobUrlTokens`
+  - `localityCountryTokens`
+- Example:
+  - `"seo": { "jobs": { "countryCodeMap": { "dubai": "AE", "türkiye": "TR", "england": "GB" } } }`
+- `jobLocation.address.addressLocality` is normalized to city-only value (e.g. `Istanbul, Turkiye` -> `Istanbul`)
+- Optional `identifier` is emitted as `PropertyValue` (from `jobId` / `jobIdentifier` / `identifier` / `id` / `slug` / URL slug)
+- Optional `hiringOrganization.url` and `hiringOrganization.sameAs` are emitted when present
+- `jobLocation.address.streetAddress` can be sourced from `addressText` (front matter shortcut)
+- `resolveListingPageName` and `resolveHomeItemListName` are i18n-driven; fallback is always `-`
+- Suggested keys: `seo.home.page.name`, `seo.home.page.pageName`, `seo.home.jobs.itemList.name`, `seo.home.jobs.itemList.pageName`, `seo.home.itemList.name`, `seo.home.itemList.pageName`
+
+Example front matter for `schemaType: job-post`:
+
+```yaml
+schemaType: job-post
+description: "Kısa ama net ilan açıklaması"
+jobLocation:
+  address:
+    addressLocality: "İstanbul"
+    addressRegion: "İstanbul"
+    addressCountry: "TR"
+    addressText: "Levent, Büyükdere Cad. No: 123"
+```
+
+### Help / FAQ extras (for `schemaType: help`, `schemaType: faq`, `/help/`, `/faq/`)
+
+- Output is `@graph` (`WebSite` + publisher entity + page node)
+- Page node uses `name` (`headline` is not used) and does not include `mainEntityOfPage`
+- If FAQ entries are found, page type becomes `["WebPage", "FAQPage"]` and `mainEntity` is emitted as `Question[]`
+- FAQ source path can be configured from plugin config:
+  - `faqItemsPath`: single dot-path (example: `faq.accordion.items`)
+  - `faqItemsPaths`: multiple dot-paths (example: `["faq.accordion.items", "blocks.faq.items"]`)
+- `questionCount` limits `mainEntity` count only for `schemaType: help` (`faq` type always lists all questions)
+- FAQ sources (front matter / derived front matter):
+  - `faqs`, `faq`, `questions`, `qna`, `helpFaqs`
+  - each item supports `question|q|name|title` and `answer|a|text|content|description|acceptedAnswer.text`
+
+### Press extras (for `schemaType: press`)
+
+- Output is `@graph` (`WebSite` + publisher entity + `["WebPage","CollectionPage"]`)
+- Page node uses `name` and does not include `mainEntityOfPage`
+- Press entries are read from front matter / derived front matter sources:
+  - configurable path: `newsItemsPath` / `newsItemsPaths` (example: `press.accordion.items`)
+  - `pressItems`, `pressList`, `press`, `mediaMentions`, `mediaCoverage`, `news`
+- If valid entries are found, `mainEntity` is emitted as `ItemList` with `ListItem -> NewsArticle` items
+- Entries pointing to the press page itself / site home are ignored; if no valid press links remain, `mainEntity` is omitted
+- Item fields:
+  - `headline` (from `headline|title|name`)
+  - `url` (from `url|link|href|canonical`)
+  - optional `datePublished` (from `datePublished|publishedAt|published|publishDate|date`)
+  - optional `publisher` name (from `publisherName|publisher.name|publisher|sourceName|source`)
+- ItemList name prefers i18n keys: `seo.press.itemList.name`, `seo.press.itemList.title`
 
 ### Collection i18n keys
 
@@ -191,11 +274,26 @@ keywords:
 - `defaultTwitterCard`: default card type (`summary_large_image`)
 - `defaultImage`: fallback image when page has no cover
 - `siteName`: optional override for `og:site_name`
+- `publisherType`: `person` (default) or `organization`
+- `jobCategoryTokens`: keyword list for category/type based job detection
+- `jobUrlTokens`: keyword list for URL/slug based job detection
+- `faqItemsPath` / `faqItemsPaths`: dot-path to FAQ item list in front matter (`faq.accordion.items`)
+- `newsItemsPath` / `newsItemsPaths`: dot-path to press/news item list in front matter (`press.accordion.items`)
+- `questionCount`: max FAQ item count for `schemaType: help` (default `-1`, no limit)
+- `jobValidThroughDays`: fallback day count for `JobPosting.validThrough` when no explicit end date (default `60`)
+- `localityCountryTokens`: tokens removed from `addressLocality` to keep city-only value
 - `force`: overwrite existing front matter meta fields
 - `exposePageMeta`: expose computed object as `page.pageMeta`
 - `enableSearchAction`: force enable/disable `SearchAction` on home graph
 - `searchActionTarget`: URL template for search action
 - `searchActionQueryInput`: query-input string for `SearchAction`
+
+For `publisherType: organization`, source fields are fixed:
+
+- `Organization.name` <- `identity.author`
+- `Organization.url` <- `identity.url`
+- `Organization.logo` <- `identity.profileImage`
+- `Organization.sameAs` <- `identity.social.*`
 
 ## Notes
 

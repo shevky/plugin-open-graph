@@ -1,5 +1,6 @@
 import { format } from "@shevky/base";
 
+import { DEFAULT_VALUES } from "../constants.js";
 import helper from "../helpers.js";
 
 function buildArticleStructuredData(
@@ -61,7 +62,8 @@ function buildArticleStructuredData(
     siteData.role,
   );
   const personJobTitle =
-    personJobTitleCandidate && personJobTitleCandidate !== "-"
+    personJobTitleCandidate &&
+    personJobTitleCandidate !== DEFAULT_VALUES.string
       ? personJobTitleCandidate
       : "";
   const primaryImageObject = helper.resolvePrimaryImageObject(

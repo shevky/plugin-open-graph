@@ -61,7 +61,9 @@ function syncPluginFieldsToHeader(front, header) {
 /** @param {import("@shevky/base").BasePluginContext} ctx */
 function resolvePluginConfig(ctx) {
   helper.useRuntimeI18n(ctx);
-  return meta.normalizeConfig(ctx.config.get(PLUGIN_NAME));
+  const pluginConfig = meta.normalizeConfig(ctx.config.get(PLUGIN_NAME));
+  helper.useRuntimePluginConfig(pluginConfig);
+  return pluginConfig;
 }
 
 /**
@@ -133,7 +135,7 @@ function resolvePageBuildTarget(ctx) {
  * @param {string} lang
  * @param {string} slug
  * @param {{ identity?: Record<string, any>, seo?: Record<string, any>, ui?: Record<string, any>, content?: Record<string, any> }} config
- * @param {{ force: boolean, twitterSite: string, exposePageMeta: boolean, defaultTwitterCard: string, defaultImage: string, siteName: string, enableSearchAction?: boolean | null, searchActionTarget?: string, searchActionQueryInput?: string }} pluginConfig
+ * @param {{ force: boolean, twitterSite: string, exposePageMeta: boolean, defaultTwitterCard: string, defaultImage: string, siteName: string, publisherType?: string, jobCategoryTokens?: string[], jobUrlTokens?: string[], faqItemsPaths?: string[], newsItemsPaths?: string[], questionCount?: number, jobValidThroughDays?: number, localityCountryTokens?: string[], contact?: Record<string, any> | null, enableSearchAction?: boolean | null, searchActionTarget?: string, searchActionQueryInput?: string }} pluginConfig
  * @param {{ pages?: Record<string, Record<string, Array<Record<string, any>>>> } | undefined} runtimeData
  */
 function buildAndApplyMeta(

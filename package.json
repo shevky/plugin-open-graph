@@ -1,6 +1,6 @@
 {
   "name": "@shevky/plugin-open-graph",
-  "version": "0.0.2",
+  "version": "0.0.1",
   "description": "Shevky plugin for Open Graph, Twitter Card, and schema-aware JSON-LD generation.",
   "type": "module",
   "main": "main.js",
@@ -51,6 +51,6 @@
     "access": "public"
   },
   "dependencies": {
-    "@shevky/base": "/home/fatihtatoglu/workspace/shevky/base/"
+    "@shevky/base": "^0.0.5"
   }
 }

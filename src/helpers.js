@@ -2,6 +2,8 @@ import { i18n as baseI18n, plugin, format } from "@shevky/base";
 
 import {
   COLLECTION_DESCRIPTION_KEYS,
+  DEFAULT_VALUES,
+  DEFAULT_PLUGIN_CONFIG,
   FALLBACK_DESCRIPTIONS,
   FALLBACK_OWNER,
   FALLBACK_QUOTES,
@@ -13,6 +15,8 @@ import {
 let runtimeI18n = baseI18n;
 /** @type {Record<string, Record<string, Array<Record<string, any>>>>} */
 let runtimeCollections = {};
+/** @type {Record<string, any>} */
+let runtimePluginConfig = { ...DEFAULT_PLUGIN_CONFIG };
 
 function getRuntimeI18n() {
   return runtimeI18n;
@@ -20,6 +24,10 @@ function getRuntimeI18n() {
 
 function getRuntimeCollections() {
   return runtimeCollections;
+}
+
+function getRuntimePluginConfig() {
+  return runtimePluginConfig;
 }
 
 function normalizeAlternateLocales(value, fallback = []) {
@@ -273,9 +281,9 @@ function resolveHomeListingData(front, lang, config, runtimeData, baseUrl, optio
     pageIndex: 1,
     totalPages: 1,
     startIndex: 0,
-    hasPrev: false,
+    hasPrev: DEFAULT_VALUES.boolean,
     prevPage: "",
-    hasNext: false,
+    hasNext: DEFAULT_VALUES.boolean,
     nextPage: "",
   };
 
@@ -350,6 +358,525 @@ function resolveHomeListingData(front, lang, config, runtimeData, baseUrl, optio
 }
 
 /**
+ * @param {Record<string, any>} entry
+ * @param {string} key
+ */
+function resolveEntryRecord(entry, key) {
+  const header = format.toRecord(entry.header);
+  const raw = format.toRecord(header?.raw);
+  const frontMatter = format.toRecord(entry.frontMatter);
+  const derivedFrontMatter = format.toRecord(entry.derivedFrontMatter);
+  return format.pickFirstRecord(
+    entry[key],
+    frontMatter?.[key],
+    derivedFrontMatter?.[key],
+    raw?.[key],
+    header?.[key],
+  );
+}
+
+/**
+ * @param {Record<string, any>} entry
+ * @param {string} key
+ */
+function resolveEntryValue(entry, key) {
+  const header = format.toRecord(entry.header);
+  const raw = format.toRecord(header?.raw);
+  const frontMatter = format.toRecord(entry.frontMatter);
+  const derivedFrontMatter = format.toRecord(entry.derivedFrontMatter);
+  const candidates = [
+    entry[key],
+    frontMatter?.[key],
+    derivedFrontMatter?.[key],
+    raw?.[key],
+    header?.[key],
+  ];
+
+  return candidates.find((value) => value != null);
+}
+
+/**
+ * @param {Record<string, any>} entry
+ * @param {...string} keys
+ */
+function resolveEntryText(entry, ...keys) {
+  const header = format.toRecord(entry.header);
+  const raw = format.toRecord(header?.raw);
+  const frontMatter = format.toRecord(entry.frontMatter);
+  const derivedFrontMatter = format.toRecord(entry.derivedFrontMatter);
+  /** @type {unknown[]} */
+  const candidates = [];
+
+  keys.forEach((key) => {
+    candidates.push(
+      entry[key],
+      frontMatter?.[key],
+      derivedFrontMatter?.[key],
+      raw?.[key],
+      header?.[key],
+    );
+  });
+
+  return format.pickFirstText(...candidates);
+}
+
+/** @param {unknown} value */
+function normalizeScalarText(value) {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return String(value);
+  }
+
+  if (typeof value === "boolean") {
+    return value ? "true" : "false";
+  }
+
+  return format.pickFirstText(value);
+}
+
+/**
+ * @param {Record<string, any>} entry
+ * @param {...string} keys
+ */
+function resolveEntryScalarText(entry, ...keys) {
+  for (const key of keys) {
+    const normalized = normalizeScalarText(resolveEntryValue(entry, key));
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  return "";
+}
+
+/**
+ * @param {unknown} value
+ * @returns {"post" | "job-post" | ""}
+ */
+function normalizeListingSchemaType(value) {
+  const normalized = format.pickFirstText(value).toLowerCase().replace(/_/g, "-");
+  if (
+    normalized === "job-post" ||
+    normalized === "jobposting" ||
+    normalized === "job-posting"
+  ) {
+    return "job-post";
+  }
+
+  if (
+    normalized === "post" ||
+    normalized === "blog-post" ||
+    normalized === "blogposting" ||
+    normalized === "blog-posting"
+  ) {
+    return "post";
+  }
+
+  return "";
+}
+
+/**
+ * @param {string} value
+ * @param {Array<string>} tokens
+ */
+function includesAnyToken(value, tokens) {
+  const normalized = format.slugify(value);
+  if (!normalized) {
+    return DEFAULT_VALUES.boolean;
+  }
+
+  return tokens.some((token) => {
+    const normalizedToken = format.slugify(token);
+    return normalizedToken
+      ? normalized.includes(normalizedToken)
+      : DEFAULT_VALUES.boolean;
+  });
+}
+
+/**
+ * @param {Record<string, any>} entry
+ * @returns {boolean}
+ */
+function isLikelyJobEntry(entry) {
+  const categoryTokens = format.normalizeStringArray(
+    runtimePluginConfig.jobCategoryTokens,
+  );
+  const urlTokens = format.normalizeStringArray(runtimePluginConfig.jobUrlTokens);
+  const categorySource = resolveEntryText(
+    entry,
+    "category",
+    "collectionType",
+    "section",
+    "contentType",
+    "type",
+  );
+  if (includesAnyToken(categorySource, categoryTokens)) {
+    return true;
+  }
+
+  const urlSource = resolveEntryText(entry, "canonical", "url", "slug");
+  if (includesAnyToken(urlSource, urlTokens)) {
+    return true;
+  }
+
+  const signalCompany = Boolean(
+    resolveListingCompanyName(entry, "") || resolveEntryRecord(entry, "hiringOrganization"),
+  );
+  const signalEmployment = Boolean(
+    resolveEntryText(
+      entry,
+      "employmentType",
+      "employment",
+      "workType",
+      "jobType",
+      "contractType",
+      "positionType",
+      "employmentTypeSchema",
+      "schemaEmploymentType",
+    ),
+  );
+  const signalLocation = Boolean(
+    resolveListingLocality(entry) ||
+      resolveEntryText(entry, "country", "addressCountry") ||
+      resolveEntryRecord(entry, "jobLocation"),
+  );
+
+  const score = Number(signalCompany) + Number(signalEmployment) + Number(signalLocation);
+  return score >= 2;
+}
+
+/**
+ * @param {Record<string, any>} entry
+ * @returns {"post" | "job-post"}
+ */
+function resolveEntrySchemaType(entry) {
+  const explicit = normalizeListingSchemaType(
+    resolveEntryText(entry, "schemaType", "contentType", "type"),
+  );
+  if (explicit) {
+    return explicit;
+  }
+
+  if (isLikelyJobEntry(entry)) {
+    return "job-post";
+  }
+
+  return "post";
+}
+
+/** @param {Record<string, any>} entry */
+function resolveListingEntryTitle(entry) {
+  return resolveEntryText(
+    entry,
+    "position",
+    "jobTitle",
+    "title",
+    "headline",
+    "name",
+    "metaTitle",
+  );
+}
+
+/**
+ * @param {Record<string, any>} entry
+ * @param {string} fallbackName
+ */
+function resolveListingCompanyName(entry, fallbackName) {
+  const hiringOrganization = resolveEntryRecord(entry, "hiringOrganization");
+  return format.pickFirstText(
+    hiringOrganization?.name,
+    resolveEntryText(
+      entry,
+      "hiringOrganizationName",
+      "companyName",
+      "companyLabel",
+      "company",
+      "employer",
+    ),
+    fallbackName,
+  );
+}
+
+/** @param {Record<string, any>} entry */
+function resolveListingLocality(entry) {
+  const jobLocation = resolveEntryRecord(entry, "jobLocation");
+  const address = format.toRecord(jobLocation?.address);
+  const rawLocality = format.pickFirstText(
+    address?.addressLocality,
+    jobLocation?.addressLocality,
+    jobLocation?.name,
+    resolveEntryText(
+      entry,
+      "addressLocality",
+      "locationCity",
+      "city",
+      "locationName",
+      "location",
+    ),
+  );
+
+  const trimmed = rawLocality.trim();
+  if (!trimmed) {
+    return "";
+  }
+
+  const primary = trimmed.split(/[|/]/)[0].trim();
+  const parts = primary.split(",").map((part) => part.trim()).filter(Boolean);
+  if (parts.length <= 1) {
+    return primary;
+  }
+
+  const countryTokens = format.normalizeStringArray(
+    runtimePluginConfig.localityCountryTokens,
+  ).map((token) => format.slugify(token));
+  const filtered = parts.filter((part) => {
+    const normalized = format.slugify(part);
+    return normalized && !countryTokens.includes(normalized);
+  });
+
+  return filtered[0] || parts[0] || primary;
+}
+
+/**
+ * @param {Record<string, any>} entry
+ * @param {string} lang
+ */
+function resolveListingCountry(entry, lang) {
+  const jobLocation = resolveEntryRecord(entry, "jobLocation");
+  const address = format.toRecord(jobLocation?.address);
+  const rawCountry = format.pickFirstText(
+    address?.addressCountry,
+    jobLocation?.addressCountry,
+    resolveEntryText(entry, "addressCountry", "country"),
+  );
+
+  return resolveCountryCode(rawCountry, lang);
+}
+
+/** @param {unknown} value */
+function normalizeCountryToken(value) {
+  return format.slugify(
+    format
+      .pickFirstText(value)
+      .replace(/İ/g, "I")
+      .replace(/ı/g, "i")
+      .toLowerCase(),
+  );
+}
+
+/**
+ * @param {unknown} value
+ * @param {string} [lang]
+ */
+function resolveCountryCode(value, lang = runtimeI18n.default) {
+  const text = format.pickFirstText(value).trim();
+  if (!text) {
+    return DEFAULT_VALUES.string;
+  }
+
+  if (/^[A-Za-z]{2}$/.test(text)) {
+    return text.toUpperCase();
+  }
+
+  const normalizedToken = normalizeCountryToken(text);
+  const fromI18n = resolveCountryCodeFromI18n(lang, normalizedToken);
+  if (fromI18n) {
+    return fromI18n;
+  }
+
+  return DEFAULT_VALUES.string;
+}
+
+/**
+ * @param {unknown} value
+ * @returns {string}
+ */
+function toAlpha2CountryCode(value) {
+  const text = format.pickFirstText(value).trim();
+  if (!text) {
+    return "";
+  }
+
+  if (/^[A-Za-z]{2}$/.test(text)) {
+    return text.toUpperCase();
+  }
+
+  return "";
+}
+
+/**
+ * @param {string} lang
+ * @param {string} normalizedToken
+ */
+function resolveCountryCodeFromI18n(lang, normalizedToken) {
+  if (!normalizedToken) {
+    return "";
+  }
+
+  const map = format.toRecord(runtimeI18n.t(lang, "seo.jobs.countryCodeMap", null));
+  if (!map) {
+    return "";
+  }
+
+  for (const [mapKey, mapValue] of Object.entries(map)) {
+    if (normalizeCountryToken(mapKey) !== normalizedToken) {
+      continue;
+    }
+
+    const normalized = toAlpha2CountryCode(mapValue);
+    if (normalized) {
+      return normalized;
+    }
+  }
+
+  return "";
+}
+
+/** @param {unknown} value */
+function normalizeEmploymentTypeEnum(value) {
+  const normalized = format
+    .slugify(format.pickFirstText(value))
+    .replace(/-/g, "_")
+    .toUpperCase();
+  return /^[A-Z][A-Z0-9_]*$/.test(normalized) ? normalized : "";
+}
+
+/** @param {string} source @param {string} lang */
+function resolveListingEmploymentTypeFromI18n(source, lang) {
+  const normalizedSource = normalizeScalarText(source);
+  if (!normalizedSource) {
+    return "";
+  }
+
+  const normalizedNumber = Number(normalizedSource);
+  const numericKey = Number.isFinite(normalizedNumber)
+    ? String(Math.trunc(normalizedNumber))
+    : "";
+  const sourceCandidates = format.uniqueStringArray([
+    normalizedSource,
+    numericKey,
+  ]);
+
+  for (const key of sourceCandidates) {
+    const keyValue = format.pickFirstText(
+      runtimeI18n.t(lang, `seo.home.jobs.employmentTypes.${key}`, ""),
+    );
+    if (keyValue) {
+      return keyValue;
+    }
+  }
+
+  const map = format.toRecord(runtimeI18n.t(lang, "seo.jobs.employmentTypeMap", null));
+  if (!map) {
+    return "";
+  }
+
+  if (map[normalizedSource] != null) {
+    return format.pickFirstText(map[normalizedSource]);
+  }
+
+  const normalizedLookup = format.slugify(normalizedSource);
+  for (const [mapKey, mapValue] of Object.entries(map)) {
+    if (format.slugify(mapKey) !== normalizedLookup) {
+      continue;
+    }
+    return format.pickFirstText(mapValue);
+  }
+
+  return "";
+}
+
+/**
+ * @param {Record<string, any>} entry
+ */
+function resolveListingEmploymentType(entry) {
+  const schemaValue = resolveEntryText(
+    entry,
+    "schemaEmploymentType",
+    "employmentTypeSchema",
+    "employmentSchema",
+    "jobEmploymentType",
+  );
+  if (schemaValue) {
+    const normalizedSchema = normalizeEmploymentTypeEnum(schemaValue);
+    return format.pickFirstText(normalizedSchema, schemaValue, DEFAULT_VALUES.string);
+  }
+
+  const rawValue = resolveEntryScalarText(
+    entry,
+    "employmentType",
+    "employment",
+    "workType",
+    "jobType",
+    "contractType",
+    "positionType",
+  );
+  if (!rawValue) {
+    return DEFAULT_VALUES.string;
+  }
+
+  const lang = format.pickFirstText(resolveEntryText(entry, "lang"), runtimeI18n.default);
+  const mapped = resolveListingEmploymentTypeFromI18n(rawValue, lang);
+  const normalizedEnum = normalizeEmploymentTypeEnum(
+    format.pickFirstText(mapped, rawValue),
+  );
+  return format.pickFirstText(normalizedEnum, mapped, rawValue, DEFAULT_VALUES.string);
+}
+
+/**
+ * @param {Record<string, any>} entry
+ * @param {string} baseUrl
+ */
+function resolveListingCompanyUrl(entry, baseUrl) {
+  const hiringOrganization = resolveEntryRecord(entry, "hiringOrganization");
+  const source = format.pickFirstText(
+    hiringOrganization?.url,
+    resolveEntryText(entry, "hiringOrganizationUrl", "companyUrl", "employerUrl"),
+  );
+  return source ? format.resolveUrl(source, baseUrl) : "";
+}
+
+/** @param {Record<string, any>} entry */
+function resolveListingCompanySameAs(entry) {
+  const hiringOrganization = resolveEntryRecord(entry, "hiringOrganization");
+  const candidates = [
+    hiringOrganization?.sameAs,
+    resolveEntryValue(entry, "companySameAs"),
+    resolveEntryValue(entry, "employerSameAs"),
+    resolveEntryValue(entry, "sameAs"),
+  ];
+
+  for (const candidate of candidates) {
+    const normalized = format.normalizeStringArray(candidate);
+    if (normalized.length) {
+      return normalized;
+    }
+  }
+
+  return [];
+}
+
+/**
+ * @param {Record<string, any>} entry
+ * @param {string} url
+ */
+function resolveListingIdentifierValue(entry, url) {
+  const explicit = resolveEntryText(
+    entry,
+    "jobId",
+    "jobIdentifier",
+    "identifier",
+    "id",
+    "slug",
+  );
+  if (explicit) {
+    return format.slugify(explicit);
+  }
+
+  const match = url.match(/\/([^/]+)\/?$/);
+  return match?.[1] ?? "";
+}
+
+/**
  * @param {Array<Record<string, any>>} entries
  * @param {string} lang
  * @param {string} baseUrl
@@ -358,6 +885,7 @@ function resolveHomeListingData(front, lang, config, runtimeData, baseUrl, optio
  * @param {number} [startPosition]
  * @param {string} [listName]
  * @param {"https://schema.org/ItemListOrderAscending" | "https://schema.org/ItemListOrderDescending"} [itemListOrder]
+ * @param {{ defaultHiringOrganizationName?: string, defaultIdentifierName?: string }} [options]
  */
 function buildHomeItemList(
   entries,
@@ -368,35 +896,112 @@ function buildHomeItemList(
   startPosition = 1,
   listName = "",
   itemListOrder = "https://schema.org/ItemListOrderDescending",
+  options,
 ) {
   if (!entries.length) {
     return null;
   }
 
+  const defaultHiringOrganizationName = format.pickFirstText(
+    options?.defaultHiringOrganizationName,
+  );
+  const defaultIdentifierName = format.pickFirstText(
+    options?.defaultIdentifierName,
+    defaultHiringOrganizationName,
+  );
+
   const itemListElement = entries
     .map((entry, index) => {
-      const urlSource = format.pickFirstText(entry.canonical, entry.url);
-      const headline = format.pickFirstText(
-        entry.title,
-        entry.headline,
-        entry.name,
-        entry.metaTitle,
-      );
-      if (!urlSource || !headline) {
+      const urlSource = resolveEntryText(entry, "canonical", "url");
+      const title = resolveListingEntryTitle(entry);
+      if (!urlSource || !title) {
         return null;
       }
       const url = format.resolveUrl(urlSource, baseUrl);
+      const schemaType = resolveEntrySchemaType(entry);
 
-      const description = format.pickFirstText(entry.description);
-      const datePublished = format.lastMod(entry.date);
-      const dateModified = format.lastMod(entry.updated);
-      const imageSource = format.pickFirstText(entry.cover, entry.image);
+      if (schemaType === "job-post") {
+        const companyName = resolveListingCompanyName(
+          entry,
+          defaultHiringOrganizationName,
+        );
+        const companyUrl = resolveListingCompanyUrl(entry, baseUrl);
+        const companySameAs = resolveListingCompanySameAs(entry);
+        const locality = resolveListingLocality(entry);
+        const country = resolveListingCountry(entry, lang);
+        const countryCode = country === DEFAULT_VALUES.string ? "" : country;
+        const employmentType = resolveListingEmploymentType(entry);
+        const datePosted =
+          format.lastMod(
+            resolveEntryText(entry, "datePosted", "datePublished", "date"),
+          ) ??
+          "";
+        const description = resolveEntryText(
+          entry,
+          "description",
+          "summary",
+          "excerpt",
+        );
+        const identifierValue = resolveListingIdentifierValue(entry, url);
+        /** @type {Record<string, any>} */
+        const jobPosting = {
+          "@type": "JobPosting",
+          "@id": `${url}#jobposting`,
+          title,
+          ...(companyName
+            ? {
+                hiringOrganization: {
+                  "@type": "Organization",
+                  name: companyName,
+                  ...(companyUrl ? { url: companyUrl } : {}),
+                  ...(companySameAs.length ? { sameAs: companySameAs } : {}),
+                },
+              }
+            : {}),
+          ...((locality || countryCode) && {
+            jobLocation: {
+              "@type": "Place",
+              address: {
+                "@type": "PostalAddress",
+                ...(locality ? { addressLocality: locality } : {}),
+                ...(countryCode ? { addressCountry: countryCode } : {}),
+              },
+            },
+          }),
+          ...(employmentType ? { employmentType } : {}),
+          ...(datePosted ? { datePosted } : {}),
+          ...(identifierValue
+            ? {
+                identifier: {
+                  "@type": "PropertyValue",
+                  name: format.pickFirstText(defaultIdentifierName, "Job"),
+                  value: identifierValue,
+                },
+              }
+            : {}),
+          ...(description ? { description } : {}),
+          url,
+        };
+
+        return {
+          "@type": "ListItem",
+          position: startPosition + index,
+          item: jobPosting,
+        };
+      }
+
+      const description = resolveEntryText(entry, "description", "summary", "excerpt");
+      const datePublished = format.lastMod(resolveEntryText(entry, "datePublished", "date"));
+      const dateModified = format.lastMod(resolveEntryText(entry, "dateModified", "updated"));
+      const imageSource = resolveEntryText(entry, "cover", "image");
       const image = imageSource ? format.resolveUrl(imageSource, baseUrl) : "";
-      const timeRequired = format.toDurationIso(entry.readingTime);
+      const timeRequired = format.toDurationIso(
+        resolveEntryText(entry, "readingTime"),
+      );
       const blogPosting = {
         "@type": "BlogPosting",
         "@id": `${url}#blogposting`,
-        headline,
+        headline: title,
         url,
         ...(description ? { description } : {}),
         ...(datePublished ? { datePublished } : {}),
@@ -460,20 +1065,30 @@ function resolveHomeDateModified(front, entries) {
 function buildSiteData(config, lang) {
   const fallbackOwner = FALLBACK_OWNER;
   const author = format.pickFirstText(config?.identity?.author);
+  const configuredSiteName = format.pickFirstText(
+    config?.identity?.name,
+    config?.identity?.title,
+    author,
+  );
   const owner = runtimeI18n.t(lang, "site.owner", fallbackOwner);
-  const title = runtimeI18n.t(
+  const titleFromI18n = runtimeI18n.t(
     lang,
     "site.title",
     FALLBACK_TITLES[lang] ??
       FALLBACK_TITLES[runtimeI18n.default] ??
       fallbackOwner,
   );
+  const normalizedTitleFromI18n = format.pickFirstText(titleFromI18n).trim();
+  const title =
+    normalizedTitleFromI18n && !/^-+$/.test(normalizedTitleFromI18n)
+      ? normalizedTitleFromI18n
+      : format.pickFirstText(configuredSiteName, DEFAULT_VALUES.string);
   const description = runtimeI18n.t(
     lang,
     "site.description",
     FALLBACK_DESCRIPTIONS[lang] ??
       FALLBACK_DESCRIPTIONS[runtimeI18n.default] ??
-      "",
+      DEFAULT_VALUES.string,
   );
   const role = runtimeI18n.t(
     lang,
@@ -532,7 +1147,11 @@ function buildSiteData(config, lang) {
 
 /** @param {Record<string, any> | null | undefined} front */
 function resolvePageTitle(front) {
-  return format.pickFirstText(front?.metaTitle, front?.title, "Untitled");
+  return format.pickFirstText(
+    front?.metaTitle,
+    front?.title,
+    DEFAULT_VALUES.string,
+  );
 }
 
 /** @param {Record<string, any> | null | undefined} front @param {{ defaultImage?: string }} options */
@@ -782,7 +1401,7 @@ function resolvePolicyType(front, derived, lang) {
     .filter((value) => value.length > 0);
 
   let resolvedType = "";
-  let bestScore = 0;
+  let bestScore = DEFAULT_VALUES.number;
 
   policyTypes.forEach((type) => {
     const hints = hintsMap[type] ?? [];
@@ -1002,40 +1621,99 @@ function buildAlternateLinkList(alternateMap) {
  * @param {{ identity?: Record<string, any> }} config
  */
 function resolveListingPageName(front, lang, pageIndex, isHomePage) {
-  const baseName = resolvePageTitle(front);
+  const baseName = format.pickFirstText(
+    runtimeI18n.t(lang, "seo.home.page.name", ""),
+    runtimeI18n.t(lang, "seo.listing.page.name", ""),
+    resolvePageTitle(front),
+    DEFAULT_VALUES.string,
+  );
   if (isHomePage || pageIndex <= 1) {
     return baseName;
   }
 
-  const suffix = lang === "tr" ? `Sayfa ${pageIndex}` : `Page ${pageIndex}`;
-  if (baseName.includes(suffix)) {
-    return baseName;
+  const pattern = format.pickFirstText(
+    runtimeI18n.t(lang, "seo.home.page.pageName", ""),
+    runtimeI18n.t(lang, "seo.listing.page.pageName", ""),
+    DEFAULT_VALUES.string,
+  );
+  if (pattern === DEFAULT_VALUES.string) {
+    return pattern;
   }
 
-  return `${baseName} | ${suffix}`;
+  return pattern
+    .replace(/\{\{page\}\}/g, String(pageIndex))
+    .replace(/\{\{name\}\}/g, baseName);
 }
 
-/** @param {string} lang @param {number} pageIndex */
-function resolveHomeItemListName(lang, pageIndex) {
-  const defaultBase = lang === "tr" ? "Son yazılar" : "Latest posts";
-  const baseName = format.pickFirstText(
-    runtimeI18n.t(lang, "seo.home.itemList.name", defaultBase),
-    defaultBase,
-  );
+/** @param {Array<Record<string, any>>} entries */
+function resolveListingTypeForEntries(entries) {
+  let jobCount = 0;
+  let postCount = 0;
+  entries.forEach((entry) => {
+    const type = resolveEntrySchemaType(entry);
+    if (type === "job-post") {
+      jobCount += 1;
+      return;
+    }
+    if (type === "post") {
+      postCount += 1;
+    }
+  });
+
+  if (!jobCount && !postCount) {
+    return "post";
+  }
+
+  if (jobCount >= postCount && jobCount > 0) {
+    return "job-post";
+  }
+
+  return "post";
+}
+
+/**
+ * @param {string} lang
+ * @param {number} pageIndex
+ * @param {Array<Record<string, any>>} [entries]
+ */
+function resolveHomeItemListName(lang, pageIndex, entries = []) {
+  const listingType = resolveListingTypeForEntries(entries);
+  const isJobListing = listingType === "job-post";
+  const baseName = isJobListing
+    ? format.pickFirstText(
+        runtimeI18n.t(lang, "seo.home.jobs.itemList.name", ""),
+        runtimeI18n.t(lang, "seo.home.itemList.name", ""),
+        runtimeI18n.t(lang, "seo.listing.itemList.name", ""),
+        DEFAULT_VALUES.string,
+      )
+    : format.pickFirstText(
+        runtimeI18n.t(lang, "seo.home.itemList.name", ""),
+        runtimeI18n.t(lang, "seo.listing.itemList.name", ""),
+        DEFAULT_VALUES.string,
+      );
   if (pageIndex <= 1) {
     return baseName;
   }
 
-  const defaultPattern =
-    lang === "tr"
-      ? "Son yazılar - Sayfa {{page}}"
-      : "Latest posts - Page {{page}}";
-  const pattern = format.pickFirstText(
-    runtimeI18n.t(lang, "seo.home.itemList.pageName", defaultPattern),
-    defaultPattern,
-  );
+  const pattern = isJobListing
+    ? format.pickFirstText(
+        runtimeI18n.t(lang, "seo.home.jobs.itemList.pageName", ""),
+        runtimeI18n.t(lang, "seo.home.itemList.pageName", ""),
+        runtimeI18n.t(lang, "seo.listing.itemList.pageName", ""),
+        DEFAULT_VALUES.string,
+      )
+    : format.pickFirstText(
+        runtimeI18n.t(lang, "seo.home.itemList.pageName", ""),
+        runtimeI18n.t(lang, "seo.listing.itemList.pageName", ""),
+        DEFAULT_VALUES.string,
+      );
+  if (pattern === DEFAULT_VALUES.string) {
+    return pattern;
+  }
 
-  return pattern.replace("{{page}}", String(pageIndex));
+  return pattern
+    .replace(/\{\{page\}\}/g, String(pageIndex))
+    .replace(/\{\{name\}\}/g, baseName);
 }
 
 /** @param {import("@shevky/base").BasePluginContext} ctx */
@@ -1056,6 +1734,14 @@ function useRuntimeCollections(value) {
   if (record) {
     runtimeCollections = record;
   }
+}
+
+/** @param {unknown} value */
+function useRuntimePluginConfig(value) {
+  const record = format.toRecord(value);
+  runtimePluginConfig = record
+    ? { ...DEFAULT_PLUGIN_CONFIG, ...record }
+    : { ...DEFAULT_PLUGIN_CONFIG };
 }
 
 const API = {
@@ -1096,8 +1782,10 @@ const API = {
   resolveHomeItemListName,
   useRuntimeI18n,
   useRuntimeCollections,
+  useRuntimePluginConfig,
   getRuntimeI18n,
   getRuntimeCollections,
+  getRuntimePluginConfig,
 };
 
 export default API;
@@ -1139,6 +1827,8 @@ export {
   resolveHomeItemListName,
   useRuntimeI18n,
   useRuntimeCollections,
+  useRuntimePluginConfig,
   getRuntimeI18n,
   getRuntimeCollections,
+  getRuntimePluginConfig,
 };

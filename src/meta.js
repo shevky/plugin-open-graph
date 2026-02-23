@@ -10,6 +10,73 @@ import {
 import helper from "./helpers.js";
 import resolver from "./structured/index.js";
 
+/** @param {unknown} value */
+function isPlaceholderText(value) {
+  const text = format.pickFirstText(value).trim();
+  return !text || /^-+$/.test(text);
+}
+
+/** @param {...unknown} values */
+function pickFirstMeaningfulText(...values) {
+  for (const value of values) {
+    const text = format.pickFirstText(value);
+    if (!isPlaceholderText(text)) {
+      return text;
+    }
+  }
+
+  return "";
+}
+
+/** @param {unknown} value */
+function normalizePublisherType(value) {
+  return format.pickFirstText(value).toLowerCase() === "organization"
+    ? "organization"
+    : "person";
+}
+
+/** @param {unknown} value */
+function normalizeTokenList(value) {
+  if (Array.isArray(value)) {
+    return format.normalizeStringArray(value);
+  }
+
+  const text = format.pickFirstText(value);
+  if (!text) {
+    return [];
+  }
+
+  return format.normalizeStringArray(text.split(/[,|;]/g));
+}
+
+/** @param {unknown} value */
+function normalizeContactConfig(value) {
+  const record = format.toRecord(value);
+  return record ? { ...record } : null;
+}
+
+/** @param {unknown} value */
+function normalizeQuestionCount(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    return DEFAULT_PLUGIN_CONFIG.questionCount;
+  }
+
+  const rounded = Math.round(num);
+  return rounded > 0 ? rounded : DEFAULT_PLUGIN_CONFIG.questionCount;
+}
+
+/** @param {unknown} value */
+function normalizeDayCount(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) {
+    return DEFAULT_PLUGIN_CONFIG.jobValidThroughDays;
+  }
+
+  const rounded = Math.round(num);
+  return rounded > 0 ? rounded : DEFAULT_PLUGIN_CONFIG.jobValidThroughDays;
+}
+
 function buildPageMeta(
   front,
   derived,
@@ -35,6 +102,7 @@ function buildPageMeta(
     schemaType === "collection"
       ? helper.resolveCollectionDescription(front, lang)
       : "";
+  const notFoundPage = schemaType === "not-found";
   const resolvedDescription = format.pickFirstText(
     front.description,
     collectionDescription,
@@ -69,11 +137,12 @@ function buildPageMeta(
     front.twitterSite,
     pluginConfig.twitterSite,
   );
+  const defaultRobots = notFoundPage ? "noindex, nofollow" : "index,follow";
 
   return {
     title: pageTitleSource,
     description: resolvedDescription,
-    robots: front.robots ?? "index,follow",
+    robots: front.robots ?? defaultRobots,
     canonical: canonicalUrl,
     alternates,
     alternateLinks,
@@ -83,9 +152,12 @@ function buildPageMeta(
       type: ogType,
       url: canonicalUrl,
       image: ogImage,
-      siteName: format.pickFirstText(
+      siteName: pickFirstMeaningfulText(
         pluginConfig.siteName,
         runtimeI18n.t(lang, "site.title", ""),
+        config?.identity?.name,
+        config?.identity?.title,
+        config?.identity?.author,
       ),
       locale: front.ogLocale ?? ogLocale,
       altLocale: altLocales,
@@ -109,12 +181,54 @@ function normalizePluginConfig(input) {
   }
 
   const source = /** @type {Record<string, unknown>} */ (input);
+  const publisherType = normalizePublisherType(
+    format.pickFirstText(source.publisherType, source.plublisherType),
+  );
   const enableSearchAction = Object.prototype.hasOwnProperty.call(
     source,
     "enableSearchAction",
   )
     ? format.boolean(source.enableSearchAction)
     : null;
+  const hasJobCategoryTokens = Object.prototype.hasOwnProperty.call(
+    source,
+    "jobCategoryTokens",
+  );
+  const hasJobUrlTokens = Object.prototype.hasOwnProperty.call(
+    source,
+    "jobUrlTokens",
+  );
+  const hasLocalityCountryTokens = Object.prototype.hasOwnProperty.call(
+    source,
+    "localityCountryTokens",
+  );
+  const hasFaqItemsPaths =
+    Object.prototype.hasOwnProperty.call(source, "faqItemsPaths") ||
+    Object.prototype.hasOwnProperty.call(source, "faqItemsPath");
+  const faqItemsPathSource = Object.prototype.hasOwnProperty.call(
+    source,
+    "faqItemsPaths",
+  )
+    ? source.faqItemsPaths
+    : source.faqItemsPath;
+  const hasNewsItemsPaths =
+    Object.prototype.hasOwnProperty.call(source, "newsItemsPaths") ||
+    Object.prototype.hasOwnProperty.call(source, "newsItemsPath");
+  const newsItemsPathSource = Object.prototype.hasOwnProperty.call(
+    source,
+    "newsItemsPaths",
+  )
+    ? source.newsItemsPaths
+    : source.newsItemsPath;
+  const hasQuestionCount = Object.prototype.hasOwnProperty.call(
+    source,
+    "questionCount",
+  );
+  const hasJobValidThroughDays = Object.prototype.hasOwnProperty.call(
+    source,
+    "jobValidThroughDays",
+  );
+  const hasContactConfig = Object.prototype.hasOwnProperty.call(source, "contact");
 
   return {
     ...DEFAULT_PLUGIN_CONFIG,
@@ -124,6 +238,29 @@ function normalizePluginConfig(input) {
     defaultImage: format.pickFirstText(source.defaultImage),
     force: Boolean(source.force),
     siteName: format.pickFirstText(source.siteName),
+    publisherType,
+    ...(hasJobCategoryTokens
+      ? { jobCategoryTokens: normalizeTokenList(source.jobCategoryTokens) }
+      : {}),
+    ...(hasJobUrlTokens
+      ? { jobUrlTokens: normalizeTokenList(source.jobUrlTokens) }
+      : {}),
+    ...(hasLocalityCountryTokens
+      ? { localityCountryTokens: normalizeTokenList(source.localityCountryTokens) }
+      : {}),
+    ...(hasFaqItemsPaths
+      ? { faqItemsPaths: normalizeTokenList(faqItemsPathSource) }
+      : {}),
+    ...(hasNewsItemsPaths
+      ? { newsItemsPaths: normalizeTokenList(newsItemsPathSource) }
+      : {}),
+    ...(hasQuestionCount
+      ? { questionCount: normalizeQuestionCount(source.questionCount) }
+      : {}),
+    ...(hasJobValidThroughDays
+      ? { jobValidThroughDays: normalizeDayCount(source.jobValidThroughDays) }
+      : {}),
+    ...(hasContactConfig ? { contact: normalizeContactConfig(source.contact) } : {}),
     exposePageMeta: source.exposePageMeta !== false,
     enableSearchAction,
     searchActionTarget:
